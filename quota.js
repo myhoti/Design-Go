@@ -68,14 +68,45 @@ function readWindows(response, id) {
   return windows.sort((a, b) => a.hours - b.hours)
 }
 
+// These are billing periods for the signed-in Vela account. Never substitute
+// a rolling allowance reset or the separate wallet's expiresAt.
+function goTier(tier) {
+  if (tier === 'go') return 'Go'
+  if (tier === 'go_plus' || tier === 'go-plus') return 'Go Plus'
+}
+
+function instant(value) {
+  if (typeof value !== 'string') return
+  const match = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.exec(value)
+  if (!match) return
+  const day = Date.parse(match[1]), timestamp = Date.parse(value)
+  if (Number.isFinite(timestamp) && Number.isFinite(day)
+    && new Date(day).toISOString().slice(0, 10) === match[1]) return timestamp
+}
+
+function readSubscription(data, tier, id, member) {
+  if (!tier || goTier(data?.membershipTier) !== tier
+    || (data.workspaceId != null && data.workspaceId !== id)
+    || (data.workspaceMemberId != null && data.workspaceMemberId !== member)) return
+  const startAt = instant(data.subscriptionCurrentPeriodStart)
+  const endAt = instant(data.subscriptionCurrentPeriodEnd)
+  if (!endAt || (data.subscriptionCurrentPeriodStart != null && (!startAt || startAt >= endAt))) return
+  const interval = ['yearly', 'monthly'].includes(data.billingInterval) ? data.billingInterval : null
+  const cancelAtPeriodEnd = typeof data.subscriptionCancelAtPeriodEnd === 'boolean'
+    ? data.subscriptionCancelAtPeriodEnd : null
+  const entitlement = data.subscriptionEntitlementStatus
+  const active = entitlement === 'active' ? true : ['inactive', 'expired', 'revoked'].includes(entitlement) ? false : null
+  return { tier, interval, startAt: startAt ?? null, endAt, cancelAtPeriodEnd, active }
+}
+
 export function createQuota({
   workspace = () => '', model = () => 'kimi-k3.2-flash',
   run = execute, now = Date.now, env = process.env, platform = process.platform,
   home = homedir(), isFile = path => statSync(path, { throwIfNoEntry: false })?.isFile(),
 } = {}) {
-  let snapshot = empty(), active, scope, disposed = false
+  let snapshot = empty(), active, scope, periodCache, disposed = false
 
-  async function read(id, modelId, signal) {
+  async function read(id, modelId, signal, request) {
     const fail = message => empty(now(), message)
     if (id && !validWorkspace(id)) return fail('工作区 ID 格式无效。')
     if (!validModel(modelId)) return fail('模型 ID 格式无效。')
@@ -84,11 +115,13 @@ export function createQuota({
     const invoke = async (...args) => {
       signal.throwIfAborted()
       const { stdout } = await run(binary, args, {
-        shell: false, windowsHide: true, timeout: 15000, maxBuffer: 2 * 1024 * 1024, signal,
+        shell: false, windowsHide: true, timeout: args[1] === 'summary' ? 6000 : 15000,
+        maxBuffer: 2 * 1024 * 1024, signal,
         cwd: (platform === 'win32' ? win32 : posix).dirname(binary), env: childEnvironment(env),
       })
       return JSON.parse(stdout)
     }
+    const pinned = !!id
     if (!id) {
       try { id = (await invoke('team-projects', 'list'))?.workspaceId }
       catch { return fail(noWorkspace) }
@@ -106,7 +139,29 @@ export function createQuota({
     }
     const windows = readWindows(result, id)
     if (!windows.length) return fail('未取得有效的 5 小时或 7 天额度，请核对工作区与订阅。')
-    return { updatedAt: now(), windows, source: 'Vela', ...(id.length >= 8 && { workspace: '…' + id.slice(-4) }) }
+    const tier = goTier(result.codingPlan.tier)
+    const plan = { windows, source: 'Vela', ...(id.length >= 8 && { workspace: '…' + id.slice(-4) }) }
+    if (tier) {
+      const member = result.workspaceMemberId
+      const key = JSON.stringify([id, member, tier])
+      const age = periodCache ? now() - periodCache.at : Infinity
+      const crossedEnd = periodCache && periodCache.value.endAt > periodCache.at && periodCache.value.endAt <= now()
+      if (request.forcePeriod || key !== periodCache?.key || age < 0 || age >= 300000 || crossedEnd) {
+        let value
+        try {
+          // billing summary has no workspace selector. Reject a pinned team
+          // workspace unless the current Vela workspace matches it.
+          if (!pinned || (await invoke('team-projects', 'list'))?.workspaceId === id) {
+            const summary = await invoke('billing', 'summary', '--format', 'json')
+            value = readSubscription(summary, tier, id, member)
+          }
+        } catch { /* Older Vela versions and summary failures must not hide usable windows. */ }
+        signal.throwIfAborted()
+        periodCache = value ? { key, at: now(), value } : undefined
+      }
+      plan.subscription = periodCache?.value ?? null
+    } else periodCache = undefined
+    return { ...plan, updatedAt: now() }
   }
 
   function selection() {
@@ -117,38 +172,48 @@ export function createQuota({
     if (disposed) return empty(0, closed)
     return scope === JSON.stringify(selection()) ? snapshot : empty()
   }
-  async function refresh(force = false) {
+  async function refresh(force = false, forcePeriod = force) {
     if (disposed) return empty(0, closed)
     const pair = selection()
     const key = JSON.stringify(pair)
-    if (active?.key === key) return active.promise
+    if (active?.key === key) {
+      if (forcePeriod) active.request.forcePeriod = true
+      return active.promise
+    }
     if (scope !== key) {
       active?.controller.abort()
       scope = key
+      periodCache = undefined
       snapshot = empty()
     }
     const time = now()
+    const end = snapshot.subscription?.endAt
     const reset = snapshot.windows.some(w => w.resetAt > snapshot.updatedAt && w.resetAt <= time)
+      || (end > snapshot.updatedAt && end <= time)
     const age = time - snapshot.updatedAt
-    if (snapshot.updatedAt && age >= 0 && age < (force ? 2000 : 30000) && !reset) return snapshot
+    const stalePeriod = forcePeriod && periodCache && time - periodCache.at >= 2000
+    if (snapshot.updatedAt && age >= 0 && age < (force ? 2000 : 30000) && !reset && !stalePeriod) return snapshot
 
     const controller = new AbortController()
-    const promise = read(...pair, controller.signal)
+    const request = { forcePeriod }
+    const promise = read(...pair, controller.signal, request)
       .catch(() => empty(now(), unavailable))
       .then(value => {
         if (active?.controller === controller) {
           active = undefined
+          if (value.error) periodCache = undefined
           if (!disposed && key === JSON.stringify(selection())) snapshot = value
         }
         return peek()
       })
-    active = { key, controller, promise }
+    active = { key, controller, promise, request }
     return promise
   }
   function dispose() {
     disposed = true
     active?.controller.abort()
     active = undefined
+    periodCache = undefined
     snapshot = empty()
   }
   return { peek, refresh, dispose }

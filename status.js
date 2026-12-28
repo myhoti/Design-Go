@@ -41,6 +41,13 @@ function createAdapter(usage, quota) {
         facts: [{ label: '本机本次运行', labelEn: 'Local run', value: local }],
       }
       if (windows.length) {
+        const period = plan.subscription
+        if (Number.isFinite(period?.endAt)) {
+          common.facts.push({
+            label: 'Vela 账号本期截止（本地时间）', labelEn: 'Vela account period ends (local time)',
+            value: new Date(period.endAt).toLocaleString('zh-CN', { hour12: false }),
+          })
+        }
         return {
           ...common, status: 'ok', kind: 'plan', shortName: 'Design-Go', source: 'OpenDesign',
           fetchedAt: Number.isFinite(plan.updatedAt) ? plan.updatedAt : now,

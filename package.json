@@ -1,7 +1,7 @@
 {
   "name": "dsh-design-go",
-  "version": "0.3.0",
-  "description": "Design-Go · 接入 OpenDesign Router，一键检测模型回复与工具调用，查看套餐额度和本机用量",
+  "version": "0.3.1",
+  "description": "Design-Go · 检测 OpenDesign 模型回复与工具调用，查看 Go 套餐有效期、剩余额度和本机用量",
   "type": "module",
   "private": true,
   "main": "./index.js",

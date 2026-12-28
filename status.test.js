@@ -79,3 +79,14 @@ test('prioritizes valid cached quotas, ignores expired or invalid windows and fa
   saved.windows = []
   assert.equal((await adapter.fetch()).status, 'telemetry')
 })
+
+test('period end is a separate fact and never replaces the allowance reset time', async () => {
+  const now = Date.now(), endAt = now + 360000000
+  const { adapter } = mount({ peek: () => ({
+    updatedAt: now, subscription: { endAt }, windows: [{ hours: 5, usedPct: 10, resetAt: now + 60000 }],
+  }) })
+  const result = await adapter.fetch({ now: () => now })
+  assert.equal(result.windows[0].resetsAt, now + 60000)
+  assert.equal(result.facts[1].value, new Date(endAt).toLocaleString('zh-CN', { hour12: false }))
+  assert.match(result.facts[1].label, /本期截止/)
+})

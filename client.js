@@ -104,6 +104,12 @@ window.__ModuleLoader__.load({
 .dg2 button:disabled{cursor:default;opacity:.45}.dg2 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .dg2 label{display:block;min-width:0}.dg2 input[type=checkbox]{accent-color:#078578;width:15px;height:15px;margin:0}
 .dg2 .value{font-size:26px;font-weight:650;letter-spacing:-.8px;margin-top:5px}
+.dg2 .period{padding:12px 14px;border-radius:10px;background:color-mix(in srgb,var(--accent) 6%,transparent);border:1px solid color-mix(in srgb,var(--accent) 14%,transparent)}
+.dg2 .period .dates{margin-top:6px;display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 14px;font-size:13px}
+.dg2 .period .dates span{white-space:nowrap}
+.dg2 .period .sub{margin-top:4px}
+.dg2 .period strong{font-size:15px}.dg2 .period .due{font-weight:600;color:var(--accent)}
+.dg2 .period .soon{color:light-dark(#994209,#ffba80)}
 .dg2 .bar{height:7px;margin:6px 0 8px;border-radius:8px;background:var(--edge);overflow:hidden}
 .dg2 .bar>div{height:100%;border-radius:8px;transition:width .25s}
 .dg2 .notice{padding:9px 12px;border-radius:8px;font-size:13px;background:color-mix(in srgb,var(--accent) 9%,transparent);color:var(--accent);margin:10px 0}
@@ -166,7 +172,8 @@ window.__ModuleLoader__.load({
             if (!alive) return
             update(data)
             const stamp = Date.now()
-            const times = data.plan.windows.map(w => w.resetAt).filter(t => t && t > stamp && t !== lastReset)
+            const times = [...data.plan.windows.map(w => w.resetAt), data.plan.subscription?.endAt]
+              .filter(t => t && t > stamp && t !== lastReset)
             const next = Math.min(...times, data.plan.updatedAt + 30000)
             if (next > stamp && next - stamp < delay) { delay = next - stamp + 100; lastReset = next }
           } catch {
@@ -201,6 +208,35 @@ window.__ModuleLoader__.load({
           !plan ? '正在读取…' : expired ? '重置时间已到，正在核对' : plan.error ? '暂无读数' : '当前套餐未返回该窗口'),
         valid && note(row.resetAt ? '重置于 ' + time(row.resetAt) : '尚无重置时间'))
     }
+    function periodDetails(period, now) {
+      if (!Number.isFinite(period?.endAt)) return
+      const fee = period.interval === 'yearly' ? '年付' : period.interval === 'monthly' ? '月付' : ''
+      const title = [period.tier, fee].filter(Boolean).join(' · ')
+      const left = period.endAt - now
+      const days = Math.floor(left / 86400000), hours = Math.floor(left / 3600000) % 24
+      const minutes = Math.floor(left / 60000) % 60
+      const countdown = days ? days + ' 天 ' + hours + ' 小时'
+        : hours ? hours + ' 小时 ' + minutes + ' 分钟'
+        : minutes ? minutes + ' 分钟' : '不足 1 分钟'
+      const future = period.startAt > now
+      const remaining = left <= 0 ? '本期已结束' : future ? '本期尚未开始'
+        : period.active === false ? '权益未生效' : '本期剩余' + (left < 60000 ? '' : ' ') + countdown
+      const detail = []
+      if (left > 0 && !future && period.active === true) detail.push('权益有效')
+      if (left > 0 && period.active !== false && period.cancelAtPeriodEnd === true) detail.push('本期结束后取消')
+      if (left <= 0) detail.push('请刷新以确认新一期权益')
+      const dates = [period.startAt && '本期开始 ' + time(period.startAt), '本期截止 ' + time(period.endAt)].filter(Boolean)
+      return { title, remaining, detail, dates, soon: left <= 7 * 86400000 || period.active === false }
+    }
+    function periodCard(plan, now) {
+      const info = periodDetails(plan?.subscription, now)
+      if (!info) return plan?.subscription === null && div('sub space', '暂未取得套餐有效期，可刷新重试。')
+      return div('period space',
+        div('between', h('strong', null, info.title),
+          h('span', { className: info.soon ? 'due soon' : 'due' }, info.remaining)),
+        div('dates', info.dates.map(label => h('span', { key: label }, label))),
+        note(['Vela 登录账号', '本地时间', ...info.detail].join(' · ')))
+    }
     function Usage() {
       const { meter, now, busy, refresh } = useMeter(true)
       const plan = meter?.plan, total = meter?.total
@@ -209,9 +245,10 @@ window.__ModuleLoader__.load({
       ]
       return div('card',
         div('between', h('h3', null, '套餐额度'), btn(busy ? '更新中…' : '刷新额度', refresh, busy, 'link')),
+        periodCard(plan, now),
         div('grid space', quotaCard(plan, 5, now), quotaCard(plan, 168, now)),
         (meter?.error || plan?.error) && div('notice warn', meter?.error || plan.error),
-        div('sub space', 'Vela 工作区 ' + (plan?.workspace ?? '—') + ' · 每 30 秒更新' +
+        div('sub space', 'Vela 工作区 ' + (plan?.workspace ?? '—') + ' · 额度每 30 秒更新' +
           (plan?.updatedAt ? ' · 最近查询 ' + time(plan.updatedAt) : '')),
         note('两项额度分别计算。请确认 Vela 与模型密钥属于同一工作区。'),
         total && h('details', { className: 'space' },
@@ -535,9 +572,11 @@ window.__ModuleLoader__.load({
       const valid = meter.plan.windows.filter(w => Number.isFinite(w.usedPct) && (!w.resetAt || w.resetAt > now))
       if (!valid.length) return null
       const rows = valid.map(w => ({ label: w.hours === 5 ? '5h' : '7d', left: Number((100 - w.usedPct).toFixed(1)), at: time(w.resetAt) }))
+      const period = periodDetails(meter.plan.subscription, now)
+      const dates = period ? ['Vela 登录账号 · ' + period.title + ' · ' + period.remaining, ...period.dates, ...period.detail] : []
       return h('span', { style: { fontSize: 12, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap',
         color: rows.some(r => r.left <= 10) ? '#d97725' : 'inherit' },
-        title: rows.map(r => r.label + ' 重置于 ' + r.at).join('\n') + '\nVela · ' + time(meter.plan.updatedAt),
+        title: [...dates, ...rows.map(r => r.label + ' 重置于 ' + r.at), 'Vela · ' + time(meter.plan.updatedAt)].join('\n'),
       }, '剩余 ' + rows.map(r => r.label + ' ' + r.left + '%').join(' · '))
     }
 

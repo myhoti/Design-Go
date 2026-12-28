@@ -32,7 +32,7 @@ export function apply(ctx) {
   const usage = attachUsage(ctx, () => {
     // Debounce successive tool calls and allow the billing service to settle.
     clearTimeout(nextRead)
-    nextRead = setTimeout(() => { void quota.refresh(true).catch(() => {}) }, 2500)
+    nextRead = setTimeout(() => { void quota.refresh(true, false).catch(() => {}) }, 2500)
     nextRead.unref?.()
   })
   ctx.effect(() => () => { clearTimeout(nextRead); quota.dispose() })

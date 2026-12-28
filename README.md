@@ -1,6 +1,6 @@
 # Design-Go
 
-在 **DeepSeek Harness** 里使用 **OpenDesign Router**，在同一面板管理密钥和模型，查看 5 小时、7 天额度。对话只需 OpenDesign API Key。读取订阅额度需要同一工作区的 Vela 登录授权。
+在 **DeepSeek Harness** 里使用 **OpenDesign Router**，在同一面板管理密钥和模型，查看 Go 套餐本期有效时间、5 小时和 7 天额度。对话只需 OpenDesign API Key。读取订阅信息需要 Vela 登录授权。
 
 [安装包](https://github.com/myhoti/Design-Go/releases/latest) · [申请或管理 API Key](https://open-design.ai/cloud/api-keys) · [接口说明](https://router.open-design.ai/docs/text-models/) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/myhoti/Design-Go/issues)
 
@@ -27,6 +27,14 @@ dsh --profile web
 **从其他插件迁移**　Design-Go 不依赖旧插件，不读取旧插件的日志、登录会话或账号池。若新会话仍指向已删除的提供方，需要重新选择 Design-Go 下的模型并设为默认。旧会话可单独切换。安装包自身不会改写默认模型或其他提供方列表。
 
 ## 使用设置面板
+
+### 查看本期有效时间
+
+在 **设置 → Design-Go → 套餐额度** 查看 Go 或 Go Plus 的计费周期、本期起止时间和倒计时。日期按本机时区显示。若账单明确标记期末取消，面板会提示“本期结束后取消”。将鼠标移到聊天输入区的剩余额度上，也可以查看本期信息。兼容的额度状态栏会在详情中显示本期截止时间。
+
+本期起止时间来自 Vela 登录账号的 `billing summary`，取自 `subscriptionCurrentPeriodStart` 和 `subscriptionCurrentPeriodEnd`。它和工作区的额度窗口分别读取。该接口不接受工作区参数，请确认 Vela 登录账号与模型密钥对应。启用工作区覆盖时，只有 Vela 当前工作区也匹配才展示日期。若版本不支持、套餐不符或日期无效，插件保留可用额度，不用窗口重置时间推算订阅期限。
+
+有效期信息在内存中缓存约 5 分钟。点击“刷新额度”会同时核对订阅信息。期末会重新查询，是否进入下一期以最新账单为准。插件只读取信息，不修改续订设置。
 
 ### 一键检测模型
 

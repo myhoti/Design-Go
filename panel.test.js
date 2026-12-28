@@ -11,13 +11,13 @@ const route = { ns: 'design-go-provider', revision: 5, value: {
 } }
 const defaults = { ns: 'agent-default-model', revision: 6, value: { provider: 'design-go', model: model.id } }
 const ok = value => ({ ok: true, value })
-function mount() {
+function mount(react = {}) {
   let plugin
   const actions = [], slots = new Map()
   const source = readFileSync(new URL('client.js', import.meta.url), 'utf8')
   runInNewContext(source, { window: { __ModuleLoader__: { load(module) {
     assert.equal(module.id, 'dsh-design-go')
-    plugin = module.factory(name => { assert.equal(name, 'react'); return {} })
+    plugin = module.factory(name => { assert.equal(name, 'react'); return react })
   } } } })
   const server = {
     settings: {
@@ -33,14 +33,49 @@ function mount() {
       discoverModels: async (ns, req) => { actions.push(['discover', ns, req.baseURL]); return ok([model]) },
     },
   }
-  const ctx = { remote: server, slots: { inject(_, fn) { fn() }, register(opts) { slots.set(opts.name, opts) } } }
+  const ctx = { remote: server, slots: { inject(_, fn) { fn() }, register(opts, component) {
+    slots.set(opts.name, { ...opts, component })
+  } } }
   ctx.inject = (_, fn) => fn(ctx)
   plugin.apply(ctx)
   assert.equal(slots.get('plugins.bundle.config').key, 'dsh-design-go')
   assert.equal(slots.get('settings.section').id, 'design-go')
   assert.ok(slots.has('conversation.input.right'))
-  return { api: slots.get('plugins.bundle.config').inject().api, actions, server }
+  return { api: slots.get('plugins.bundle.config').inject().api, actions, server, slots }
 }
+
+test('the panel and hover text distinguish Vela membership dates from rolling quota resets', () => {
+  const now = Date.parse('2031-01-02T06:00:00Z')
+  const period = { tier: 'Go', interval: 'yearly', startAt: now - 86400000, endAt: now + 90000000,
+    active: true, cancelAtPeriodEnd: true }
+  const plan = { subscription: period, windows: [{ hours: 5, usedPct: 10, resetAt: now + 600000 }] }
+  const react = {
+    createElement(type, props, ...children) { return { type, props, children } },
+    useEffect() {}, useRef: () => ({}),
+    useState(init) { return [init === null ? { plan } : typeof init === 'function' ? now : init, () => {}] },
+    useSyncExternalStore() { return { current: { provider: 'design-go' } } },
+  }
+  const { api, slots } = mount(react)
+  const root = slots.get('settings.section').component({ api })
+  const render = root.children.find(node => node?.type?.name === 'Usage').type
+  const chip = slots.get('conversation.input.right').component
+  const text = node => typeof node === 'string' ? node : (Array.isArray(node) ? node : node?.children ?? []).map(text).join(' ')
+  const label = t => new Date(t).toLocaleString('zh-CN', { hour12: false })
+  for (const value of [text(render()), chip({ directory: {} }).props.title]) {
+    for (const phrase of ['Go · 年付', '本期剩余 1 天 1 小时', '本期结束后取消', '权益有效',
+      '本期开始 ' + label(period.startAt), '本期截止 ' + label(period.endAt), '重置于 ' + label(plan.windows[0].resetAt)])
+      assert.ok(value.includes(phrase), phrase)
+  }
+  plan.subscription = { ...period, endAt: now + 10000, cancelAtPeriodEnd: false }
+  assert.match(text(render()), /本期剩余不足 1 分钟/)
+  assert.doesNotMatch(text(render()), /结束后取消|自动续费/)
+  plan.subscription.endAt = now
+  assert.match(text(render()), /本期已结束/)
+  assert.doesNotMatch(text(render()), /权益有效|本期剩余/)
+  plan.subscription = null
+  assert.match(text(render()), /暂未取得套餐有效期/)
+  assert.doesNotMatch(chip({ directory: {} }).props.title, /本期截止/)
+})
 
 test('panel checks the fixed official endpoint before saving credentials', async () => {
   const { api, actions, server } = mount()
