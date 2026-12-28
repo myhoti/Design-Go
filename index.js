@@ -2,6 +2,7 @@ import { attachUsage } from './usage.js'
 import { createQuota } from './quota.js'
 import { attachStatus } from './status.js'
 import { healthRoute } from './health.js'
+import { attachRouting } from './routing.js'
 
 export const name = 'design-go'
 export const inject = ['llm']
@@ -20,7 +21,8 @@ export function usageResource(usage, quota) {
   }
 }
 
-export function apply(ctx) {
+export function apply(ctx, config) {
+  attachRouting(ctx, config)
   const quota = createQuota({
     workspace: () => process.env.DESIGN_GO_WORKSPACE_ID || '',
     model: () => {

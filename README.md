@@ -26,6 +26,42 @@ dsh --profile web
 
 **从其他插件迁移**　Design-Go 不依赖旧插件，不读取旧插件的日志、登录会话或账号池。若新会话仍指向已删除的提供方，需要重新选择 Design-Go 下的模型并设为默认。旧会话可单独切换。安装包自身不会改写默认模型或其他提供方列表。
 
+## 可选的大请求分流
+
+默认沿用 DSH 的网络设置。如果你已有本机 HTTP CONNECT 代理，可以在桌面配置的 `cordis.patch.yml` 中设置插件条目。已有同名条目时合并字段，保留其他设置。下面用 4 MiB 和本机端口 17897 举例。
+
+```yaml
+- id: design-go-usage
+  config:
+    largeProxyPort: 17897
+    largeRequestBytes: 4194304
+```
+
+启用后，插件在 DSH 宿主进程中为内置 Undici 的全局请求分发器增加筛选规则。只匹配发往 `https://amr-link.open-design.ai/v1/chat/completions` 的 POST 请求，包含同一宿主进程里其他插件发送到该地址的请求。按 `Content-Length` 计算序列化后的请求体字节数，达到阈值时通过指定的 `127.0.0.1` 端口建立独立 HTTPS 隧道。规则不读取正文或密钥。若未设置端口、宿主不支持分流、长度未知或低于阈值，继续使用宿主的原有网络路径。
+
+让小请求直连、大请求自动选节点时，可以在自己的 Mihomo 配置中按以下示例合并监听入口、策略组和规则。替换示例节点名，将三条规则按顺序放在其他可能匹配该域名的规则之前。启用规则模式并确认端口空闲。安装插件不会自动改动代理配置。
+
+```yaml
+listeners:
+  - { name: opendesign-large, type: http, listen: 127.0.0.1, port: 17897 }
+proxy-groups:
+  - name: OpenDesign-Auto
+    type: url-test
+    proxies: [节点一, 节点二]
+    url: https://amr-link.open-design.ai/v1/models
+    expected-status: "405"
+    interval: 300
+    timeout: 8000
+    tolerance: 0
+    lazy: false
+rules:
+  - AND,((IN-NAME,opendesign-large),(DOMAIN,amr-link.open-design.ai),(DST-PORT,443)),OpenDesign-Auto
+  - IN-NAME,opendesign-large,REJECT
+  - DOMAIN,amr-link.open-design.ai,DIRECT
+```
+
+上述地址在验证时对无凭据 HEAD 请求返回 405。若接口行为变化，应重新核对预期状态码。定时检测只反映连接延迟，无法保证大文件上传速度。专用入口失效时，达到阈值的请求可能失败。插件不会把同一请求再发一次，DSH 自身的重试设置仍然适用。移除 `largeProxyPort` 并重启 DSH 即可停用分流。
+
 ## 使用设置面板
 
 ### 查看本期有效时间
