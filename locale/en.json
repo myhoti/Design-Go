@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Design-Go",
-    "description": "Test model replies and tool calls, configure OpenDesign credentials and models, and track quotas and usage."
+    "description": "Check the current Go plan period and remaining quota, test replies and tool calls, and manage OpenDesign credentials and models."
   }
 }

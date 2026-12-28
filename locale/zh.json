@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Design-Go",
-    "description": "一键检测模型回复和工具调用，管理 OpenDesign 密钥与模型，查看套餐额度和本机用量。"
+    "description": "查看 Go 套餐有效期和剩余额度，一键检测模型回复与工具调用，管理 OpenDesign 密钥与模型。"
   }
 }
