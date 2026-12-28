@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Design-Go",
-    "description": "Configure OpenDesign credentials and models. View five-hour and seven-day quotas alongside local usage."
+    "description": "Test model replies and tool calls, configure OpenDesign credentials and models, and track quotas and usage."
   }
 }

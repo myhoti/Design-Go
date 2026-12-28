@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Design-Go",
-    "description": "管理 OpenDesign 密钥、模型和推理参数，查看 5 小时和 7 天套餐额度及本机用量。"
+    "description": "一键检测模型回复和工具调用，管理 OpenDesign 密钥与模型，查看套餐额度和本机用量。"
   }
 }
