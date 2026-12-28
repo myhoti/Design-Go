@@ -1,6 +1,7 @@
 import { attachUsage } from './usage.js'
 import { createQuota } from './quota.js'
 import { attachStatus } from './status.js'
+import { healthRoute } from './health.js'
 
 export const name = 'design-go'
 export const inject = ['llm']
@@ -38,5 +39,10 @@ export function apply(ctx) {
   attachStatus(ctx, usage, quota)
   ctx.inject(['webServer'], web => {
     web.effect(() => web.webServer.register(usageResource(usage, quota)), 'Design-Go usage')
+    web.effect(() => {
+      const lifetime = new AbortController()
+      const unregister = web.webServer.register(healthRoute(ctx, lifetime.signal))
+      return () => { lifetime.abort(); unregister() }
+    }, 'Design-Go model check')
   })
 }

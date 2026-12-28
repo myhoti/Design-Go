@@ -114,6 +114,19 @@ window.__ModuleLoader__.load({
 .dg2 .stat{background:var(--subtle);padding:12px;border-radius:10px}.dg2 .stat strong{font-size:18px;display:block}
 .dg2 details>summary{cursor:pointer;font-weight:600}.dg2 .statgrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
 .dg2 .label{font-size:12px;margin-bottom:4px;opacity:.8}.dg2 button.link{border:0;color:var(--accent);padding:5px 8px}
+.dg2 .check-summary{display:flex;align-items:center;gap:13px;font-size:13px;font-weight:600;flex-wrap:wrap}
+.dg2 .checks{margin:8px 0 0;border-block:1px solid var(--edge);max-height:380px;overflow:auto}
+.dg2 .check-row{display:grid;grid-template-columns:minmax(0,1.8fr) repeat(2,minmax(0,1fr)) 46px;gap:8px;align-items:center;padding:7px 4px;font-size:13px}
+.dg2 .check-row+.check-row{border-top:1px solid var(--edge)}
+.dg2 .check-head{color:var(--muted);font-size:12px;background:var(--subtle)}
+.dg2 .check-head>:last-child{text-align:center}.dg2 .check-id{overflow-wrap:anywhere;font-weight:500}
+.dg2 .checks small{display:block;color:var(--muted);font-size:11px;font-weight:400}
+.dg2 .check-cell{font-weight:550;overflow-wrap:anywhere}
+.dg2 .health .good,.dg2 .health .active{color:var(--accent)}
+.dg2 .health .quiet{color:var(--muted);font-weight:400}
+.dg2 .health .bad{color:light-dark(#ac460f,#ffb379)}
+.dg2 .health .check-row button{padding:4px 0}
+@container(max-width:440px){.dg2 .check-row{font-size:12px;gap:5px;grid-template-columns:minmax(0,1.45fr) repeat(2,minmax(0,1fr)) 30px}.dg2 .health button{font-size:12px}.dg2 .health .row{gap:6px}}
 @container(max-width:530px){.dg2 .grid{grid-template-columns:1fr}.dg2 .statgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.dg2 .card{padding:12px}}
 `
     const div = (cls, ...children) => h('div', { className: cls }, ...children)
@@ -208,12 +221,172 @@ window.__ModuleLoader__.load({
             m.model, note(number(m.total) + ' token · 成功 ' + m.ok + ' 次 · 失败 ' + m.failed + ' 次'))),
           div('sub space', '自 ' + time(meter.since) + ' 起，含辅助调用和重试。缓存已计入输入。/design-go reset 可清零。')))
     }
+    const codes = {
+      ok: '通过', simulated: '文字模拟', no_tool: '仅返回正文', bad_tool: '调用格式异常',
+      empty: '空回复', unexpected: '回复不符', truncated: '达到输出上限', incomplete: '响应不完整',
+      auth: '密钥无效', denied: '无权限', quota: '额度不足', limited: '请求受限',
+      missing: '模型不可用', request: '请求不兼容', server: '服务异常', network: '网络异常',
+      timeout: '超时', cancelled: '已停止', error: '检测失败', busy: '检测繁忙',
+      skipped: '未检测', pending: '等待中', running: '检测中…', local: '宿主连接异常',
+      changed: '请重新载入',
+    }
+    const terminal = code => code !== 'running' && code !== 'pending'
+    const passed = r => r.text.code === 'ok' && r.tool.code === 'ok'
+    const complete = r => terminal(r.text.code) && terminal(r.tool.code)
+    const readyRow = id => ({ id, text: { code: 'pending' }, tool: { code: 'pending' } })
+    const duration = ms => ms == null ? '' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s'
+
+    async function check(stage, id, signal) {
+      const headers = { 'X-Design-Go-Probe': stage }
+      if (id) headers['X-Design-Go-Model'] = id
+      const res = await fetch('/design-go/probe', {
+        method: 'POST', cache: 'no-store', redirect: 'error', signal, headers,
+      })
+      if (!res.ok) {
+        if (stage === 'catalog') throw safe('无法读取模型目录')
+        return { code: res.status === 409 ? 'busy' : [404, 412].includes(res.status) ? 'changed' : 'local' }
+      }
+      const data = await res.json()
+      if (stage === 'catalog') {
+        const models = data?.models?.filter(idOK)
+        if (!models?.length) throw safe('模型目录为空')
+        return models
+      }
+      if (!Object.hasOwn(codes, data?.code) || !Number.isSafeInteger(data.ms) || data.ms < 0) return { code: 'local' }
+      return { code: data.code, ms: data.ms }
+    }
+
+    // One operation per HTTP request. Closing the panel aborts the in-flight
+    // requests and leaves no queue running on the host.
+    async function checkRows(ids, signal, update) {
+      let cursor = 0
+      async function worker() {
+        while (!signal.aborted && cursor < ids.length) {
+          const id = ids[cursor++]
+          for (const stage of ['text', 'tool']) {
+            if (signal.aborted) return
+            update(id, stage, { code: 'running' })
+            let result
+            try { result = await check(stage, id, signal) }
+            catch { result = { code: 'local' } }
+            if (signal.aborted) return
+            update(id, stage, result)
+            // No second charge for an unavailable service. Still try tools
+            // after an unexpected, truncated or empty text response.
+            if (stage === 'text' && !['ok', 'unexpected', 'simulated', 'truncated', 'empty'].includes(result.code)) {
+              update(id, 'tool', { code: 'skipped' })
+              break
+            }
+          }
+        }
+      }
+      await Promise.all([worker(), worker()])
+    }
+
+    function Health({ data, locked }) {
+      const [rows, setRows] = useState([]), [running, setRunning] = useState(false)
+      const [pending, setPending] = useState(false), [warning, warn] = useState('')
+      const [ended, stamp] = useState(0)
+      const job = useRef(null)
+      useEffect(() => () => { job.current?.abort(); job.current = null }, [])
+      const enabled = new Set(data.models.map(m => m.id).filter(idOK))
+      const blocked = locked || !data.configured || running
+      const total = rows.length, done = rows.filter(complete).length
+      const good = rows.filter(passed).length
+      const stopped = rows.filter(r => [r.text.code, r.tool.code].includes('cancelled')).length
+      const bad = done - good - stopped
+      const again = rows.filter(r => !passed(r)).map(r => r.id)
+      async function start(only, keep = false) {
+        if (blocked || job.current) return
+        const owner = new AbortController(), { signal } = owner
+        job.current = owner
+        setRunning(true); warn('')
+        if (!keep) { setRows([]); stamp(0) }
+        let started = false
+        const revise = (id, stage, status) => setRows(list => list.map(r => r.id === id ? { ...r, [stage]: status } : r))
+        try {
+          let ids = only
+          if (!only || only.some(id => !enabled.has(id))) {
+            setPending(true)
+            let found
+            try { found = await check('catalog', null, signal) }
+            catch {
+              if (!signal.aborted) warn(only
+                ? '获取目录失败，未能重测。请检查密钥或网络。'
+                : '目录读取失败，本次只检测已启用模型。请检查密钥或网络。')
+              if (only) return
+              found = []
+            }
+            if (signal.aborted) return
+            if (!only) ids = [...new Set([...enabled, ...found])]
+            setPending(false)
+          }
+          if (signal.aborted) return
+          started = true
+          const subset = new Set(ids)
+          if (keep) setRows(old => old.map(r => subset.has(r.id) ? readyRow(r.id) : r))
+          else setRows(ids.map(readyRow))
+          await checkRows(ids, signal, revise)
+        } finally {
+          if (job.current === owner) {
+            job.current = null
+            if (signal.aborted) setRows(old => old.map(row => {
+              const close = r => terminal(r.code) ? r : { code: 'cancelled' }
+              return { ...row, text: close(row.text), tool: close(row.tool) }
+            }))
+            if (started) stamp(Date.now())
+            else if (signal.aborted) warn('已停止读取目录，未发起模型检测。')
+            setRunning(false); setPending(false)
+          }
+        }
+      }
+      const retry = ids => start(ids, true)
+      const cell = result => {
+        const code = result.code
+        const style = code === 'ok' ? 'good' : code === 'running' ? 'active' :
+          ['pending', 'cancelled', 'skipped'].includes(code) ? 'quiet' : 'bad'
+        return div('check-cell ' + style, codes[code], result.ms != null && h('small', null, duration(result.ms)))
+      }
+      return div('card health',
+        div('between', h('h3', null, '模型检测'),
+          div('row', running
+            ? btn('停止检测', () => job.current?.abort(), false)
+            : [h('button', { key: 'saved', type: 'button', disabled: blocked || !enabled.size,
+                onClick: () => start([...enabled]) }, '只测已启用 (' + enabled.size + ')'),
+              h('button', { key: 'all', type: 'button', className: 'primary', disabled: blocked,
+                onClick: () => start() }, '一键检测全部')])),
+        div('sub space', !data.configured ? '请先在下方保存 API 密钥。' :
+          '一键检测覆盖已启用模型和实时目录中的其他模型。每个模型最多发起 2 次短请求，会消耗额度。'),
+        note('检测文字回复和工具调用格式。只发固定测试内容，不读取会话或文件，不执行命令。'),
+        warning && div('notice warn', warning),
+        pending && h('div', { role: 'status', className: 'notice' }, '正在获取最新模型目录…'),
+        total > 0 && !pending && h('div', { className: 'space' },
+          div('between', h('div', { role: 'status', className: 'check-summary' },
+            running && h('span', null, '已完成 ' + done + ' / ' + total),
+            h('span', { className: 'good' }, '通过 ' + good),
+            h('span', { className: bad ? 'bad' : '' }, '需关注 ' + bad),
+            stopped > 0 && h('span', null, '已停止 ' + stopped)),
+            !running && again.length > 0 && btn(stopped ? '重测未通过项' : '重测异常项', () => retry(again), blocked, 'link')),
+          running && div('bar', h('div', { style: { width: 100 * done / total + '%', background: 'var(--accent)' } })),
+          div('checks', div('check-row check-head', ...['模型', '文字回复', '工具调用', '操作'].map(title => h('span', { key: title }, title))),
+            rows.map(r => h('div', { key: r.id, className: 'check-row' },
+              div('check-id', r.id, !enabled.has(r.id) && h('small', null, '仅目录 · API 直测')),
+              cell(r.text), cell(r.tool),
+              h('button', { type: 'button', className: 'link', disabled: blocked,
+                'aria-label': '重测 ' + r.id, onClick: () => retry([r.id]) }, '重测')))),
+          rows.some(r => [r.text.code, r.tool.code].includes('simulated')) &&
+            div('notice warn', '检测到 [Called tool …] 被写进回复，不能当作已执行的工具调用。'),
+          div('sub space', (ended ? '最近检测 ' + time(ended) + ' · ' : '') +
+            '已启用模型通过 DSH 检测，其余直测 API。单次通过不能保证长对话始终正常。')))
+    }
+
     function Panel({ api }) {
       const [data, setData] = useState(), [busy, wait] = useState(false)
       const [notice, tell] = useState(), [catalog, list] = useState([])
       const [models, edit] = useState([]), [active, choose] = useState('')
       const [effort, setEffort] = useState(''), [filter, search] = useState('')
       const [timeout, setTimeoutSec] = useState(120), [retries, setRetries] = useState(2)
+      const [keyEpoch, nextKey] = useState(0)
       const pass = useRef(null)
       const status = (text, warn = false) => tell({ text, warn })
       async function run(job) {
@@ -271,6 +444,7 @@ window.__ModuleLoader__.load({
         const key = pass.current.value.trim()
         if (save) {
           await api.saveKey(key)
+          nextKey(n => n + 1)
           pass.current.value = ''
           const fresh = await api.load()
           setData(old => ({ ...old, configured: fresh.configured, canSet: fresh.canSet }))
@@ -302,6 +476,7 @@ window.__ModuleLoader__.load({
         note('OpenDesign Router · ' + (data?.defaults?.provider === provider
           ? '新会话默认 ' + data.defaults.model : '未设为新会话默认提供方')),
         h(Usage),
+        data && h(Health, { data, locked: busy, key: keyEpoch + ':' + data.revision }),
         div('card',
           div('between', h('h3', null, 'API 连接'), note('OpenAI Chat Completions')),
           div('sub space', url),
