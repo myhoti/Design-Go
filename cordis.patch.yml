@@ -1,0 +1,83 @@
+# Add one route. Never replace llm-pi-ai.providers or agent-default-model.
+- insert:
+    - id: design-go-provider
+      name: '@deepseek-ai/dsh-llm-pi-ai/provider'
+      config:
+        provider: design-go
+        displayName: Design-Go
+        apiKeyEnv: OPENDESIGN_API_KEY
+        api: openai-completions
+        baseURL: https://amr-link.open-design.ai/v1
+        defaultInput: [text]
+        defaultContextWindow: 128000
+        defaultMaxTokens: 8192
+        streamIdleTimeoutMs: 120000
+        retryPolicy:
+          mode: normal
+          maxRetries: 2
+          retryableCodes: [RATE_LIMIT, SERVER, TRANSPORT, TIMEOUT]
+        compat:
+          supportsStore: false
+          supportsDeveloperRole: false
+          supportsStrictMode: false
+          supportsUsageInStreaming: true
+          supportsReasoningEffort: true
+          thinkingFormat: openai
+          maxTokensField: max_tokens
+        # Starter catalog. Refresh or edit in Settings > Models > Design-Go.
+        models:
+          - id: deepseek-v4.1-flash
+            name: DeepSeek V4.1 Flash
+            input: [text, image]
+            contextWindow: 1048000
+            maxTokens: 128000
+            reasoningEfforts: {low: low, high: high, max: max}
+          - id: deepseek-v4.1-flash-1214
+            name: DeepSeek V4.1 Flash 1214
+            input: [text, image]
+            contextWindow: 1048000
+            maxTokens: 32000
+            reasoningEfforts: {low: low, high: high, max: max}
+          - id: deepseek-v4.1-flash-eco
+            name: DeepSeek V4.1 Flash Eco
+            input: [text]
+            contextWindow: 1048000
+            maxTokens: 128000
+            reasoningEfforts: {low: low, high: high, max: max}
+          - id: kimi-k3.2-flash
+            name: Kimi K3.2 Flash
+            input: [text, image]
+            contextWindow: 1048000
+            maxTokens: 32000
+          - id: kimi-k3.2-flash-eco
+            name: Kimi K3.2 Flash Eco
+            input: [text, image]
+            contextWindow: 1048000
+            maxTokens: 32000
+          - id: kimi-k2.7-code
+            name: Kimi K2.7 Code
+            input: [text, image]
+            contextWindow: 262000
+            maxTokens: 32000
+          - id: glm-5.4
+            name: GLM 5.4
+            input: [text]
+            contextWindow: 1048000
+            maxTokens: 32000
+          - id: glm-5.3-flash
+            name: GLM 5.3 Flash
+            input: [text, image]
+            contextWindow: 1048000
+            maxTokens: 32000
+          - id: minimax-m4
+            name: MiniMax M4
+            input: [text]
+            contextWindow: 1000000
+            maxTokens: 32000
+          - id: mimo-v2.6-pro
+            name: MiMo V2.6 Pro
+            input: [text, image]
+            contextWindow: 1048000
+            maxTokens: 32000
+    - id: design-go-usage
+      name: dsh-design-go

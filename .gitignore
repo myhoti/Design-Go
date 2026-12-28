@@ -1,0 +1,12 @@
+node_modules/
+*.tgz
+*.zip
+*.log
+.env*
+.credentials*
+.dsh/
+coverage/
+*.bak
+*.local.*
+Thumbs.db
+.DS_Store

@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import test from 'node:test'
+
+const read = name => readFileSync(new URL(name, import.meta.url), 'utf8')
+const pkg = JSON.parse(read('package.json'))
+const patch = read(pkg.dsh.bundle.patch)
+
+test('bundle has self-contained runtime files and no install hooks', () => {
+  assert.equal(pkg.name, 'dsh-design-go')
+  assert.equal(pkg.main, './usage.js')
+  assert.equal(pkg.exports['.'], pkg.main)
+  assert.equal(pkg.dependencies, undefined)
+  for (const hook of ['preinstall', 'install', 'postinstall', 'prepare']) assert.ok(!pkg.scripts[hook])
+  for (const path of [pkg.icon, pkg.main, pkg.dsh.bundle.patch, ...Object.values(pkg.exports)]) {
+    if (path !== './package.json') assert.ok(pkg.files.includes(path.slice(2)), path)
+    assert.ok(read(path).length)
+  }
+  for (const language of ['zh', 'en']) {
+    assert.equal(JSON.parse(read(pkg.exports['./locale/' + language + '.json'])).meta.title, 'Design-Go')
+  }
+})
+
+test('insert a single native provider without overwriting other routes or user defaults', () => {
+  assert.deepEqual(patch.match(/^-.*/gm), ['- insert:'])
+  assert.deepEqual(patch.match(/^    - id:.*/gm), ['    - id: design-go-provider', '    - id: design-go-usage'])
+  assert.match(patch, /name: '@deepseek-ai\/dsh-llm-pi-ai\/provider'/)
+  assert.match(patch, /^      name: dsh-design-go$/m)
+  assert.match(patch, /^        provider: design-go$/m)
+  assert.match(patch, /^        apiKeyEnv: OPENDESIGN_API_KEY$/m)
+  assert.match(patch, /^        api: openai-completions$/m)
+  assert.match(patch, /^        baseURL: https:\/\/amr-link\.open-design\.ai\/v1$/m)
+  assert.doesNotMatch(patch, /!!js|^ *(?:headers|apiKey|providers):|dsh-opendesign-go/im)
+})
+
+test('starter catalog has unique identifiers, explicit input types and coherent token budgets', () => {
+  const rows = patch.split(/^          - id: /m).slice(1)
+  const ids = rows.map(row => row.split(/\r?\n/)[0])
+  assert.equal(ids.length, 10)
+  assert.equal(new Set(ids).size, ids.length)
+  assert.ok(ids.includes('kimi-k3.2-flash') && ids.includes('deepseek-v4.1-flash'))
+  for (const row of rows) {
+    assert.match(row, /^            input: \[text(, image)?\]$/m)
+    const context = Number(row.match(/contextWindow: (\d+)/)?.[1])
+    const output = Number(row.match(/maxTokens: (\d+)/)?.[1])
+    assert.ok(context > output && output > 0)
+  }
+})

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Design-Go",
+    "description": "使用 OpenDesign Router 模型。可在「设置 → 模型」管理密钥和模型，在对话中输入 /design-go 查看本次运行的用量。"
+  }
+}
