@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Design-Go",
-    "description": "Use OpenDesign Router models. Manage credentials in Settings → Models and type /design-go to view usage for this run."
+    "description": "Configure OpenDesign credentials and models. View five-hour and seven-day quotas alongside local usage."
   }
 }
