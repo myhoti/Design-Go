@@ -1,6 +1,6 @@
 # Design-Go
 
-在 **DeepSeek Harness** 的模型选择器里直接使用 **OpenDesign Router**。用现有的 OpenDesign API Key 即可，无需启动 OpenDesign 桌面端、登录 Vela 或另开本地代理。
+在 **DeepSeek Harness** 里使用 **OpenDesign Router**，在同一面板管理密钥和模型，查看 5 小时、7 天额度。对话只需 OpenDesign API Key。读取订阅额度需要同一工作区的 Vela 登录授权。
 
 [安装包](https://github.com/myhoti/Design-Go/releases/latest) · [申请或管理 API Key](https://open-design.ai/cloud/api-keys) · [接口说明](https://router.open-design.ai/docs/text-models/) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/myhoti/Design-Go/issues)
 
@@ -9,22 +9,36 @@
 适用于带原生 pi-ai 提供方条目的 DeepSeek Harness 0.4 系列。已在 Windows 版 **0.4.0-rc.1** 验证。插件包名为 `dsh-design-go`，提供方 ID 为 `design-go`。
 
 1. 在桌面版打开 **插件 → 添加插件**。粘贴下面这一行并安装。也可以下载 Release 中的 `.tgz`，粘贴文件的完整本地路径。若应用要求重启，先保存进行中的工作。
-2. 打开 **设置 → 模型 → Design-Go**。如果还没有保存凭据，填入 OpenDesign API Key 并保存，仅填密钥本身。已有同名凭据时先直接使用。
+2. 点击 **立即启用**。打开 **插件 → Design-Go → 设置** 或 **设置 → Design-Go**。已有密钥可直接使用，否则填入 OpenDesign API Key 后点击 **验证并保存密钥**。只填密钥本身。
 3. 新建会话，在模型选择器中选 **Design-Go → Kimi K3.2 Flash** 或套餐支持的其他模型。发送一句简单的测试消息，例如“只回复 OK”。正常对话会使用 OpenDesign 额度。
 4. 输入 `/design-go` 查看用量。要固定新会话使用的模型，在 Harness 内将它设为默认。
 
 ```text
-github:myhoti/Design-Go#v0.1.1
+github:myhoti/Design-Go#v0.2.0
 ```
 
 Web 版可用 CLI 安装，桌面版请使用应用内插件管理器。
 
 ```sh
-dsh plugin --profile web add github:myhoti/Design-Go#v0.1.1
+dsh plugin --profile web add github:myhoti/Design-Go#v0.2.0
 dsh --profile web
 ```
 
 **从其他插件迁移**　Design-Go 不依赖旧插件，不读取旧插件的日志、登录会话或账号池。若新会话仍指向已删除的提供方，需要重新选择 Design-Go 下的模型并设为默认。旧会话可单独切换。安装包自身不会改写默认模型或其他提供方列表。
+
+## 使用设置面板
+
+- **API 连接**　点击“连接并获取模型”只查模型目录，不产生推理请求。勾选兼容的模型，或输入完整 ID 添加。保存密钥前会验证官方地址和目录访问权限，已保存密钥不会回填到输入框。
+- **模型与默认值**　选择要编辑的模型，可调整显示名称、上下文、最大输出、图片输入、空闲超时和重试上限。保存后可设为新会话默认模型。带推理选项的模型还可选择默认强度。更换默认后，才能移除原来的默认模型。
+- **套餐额度**　分别显示 5 小时和 7 天窗口的剩余比例、已用和上限积分、重置时间。展开“本机用量”可看本机请求数和 token 分类。输入栏只在选用 Design-Go 时显示可用窗口。装有兼容的 dsh-quota-statusbar 时也会向其提供缓存快照。
+
+## 开通额度展示
+
+1. 登录同一 OpenDesign 工作区。已有 OpenDesign 客户端的用户可以直接使用自带的 Vela。Windows x64 用户也可在源码目录运行 `setup-vela.ps1`，它校验并安装官方 CLI 0.1.15 的独立可执行文件，随后调用浏览器登录。脚本不会上传你的 API Key。桌面版以外的独立安装可使用 `DESIGN_GO_VELA_PATH` 指向 Vela 可执行文件的绝对路径。
+2. 打开面板，点击“刷新额度”。Vela 使用自己登录的工作区，无法仅凭推理密钥确认账号是否一致。可用工作区 ID 的末四位核对。多工作区环境可在启动 Harness 前设置 `DESIGN_GO_WORKSPACE_ID`。
+3. 面板或 Design-Go 会话可见时，插件约每 30 秒读取一次最新额度，在请求结束后和窗口到期时提前刷新。同步采用轮询，网关记账、网络和第三方状态栏缓存可能带来延迟。可手动刷新。认证失败、查询失败或某个窗口未返回时不推算余额。
+
+两个限制独立生效，不可相加。根据 [OpenDesign 订阅说明](https://open-design.ai/help/billing/)，Go 支持双窗口，部分套餐只提供 7 天窗口。[官方客户端账单契约](https://github.com/nexu-io/open-design/blob/main/specs/current/coding-plan-client-billing.md)使用 Vela 账单预检。插件在未指定工作区时通过 Vela 获取当前工作区 ID，只向面板返回其尾号与统计数据，不保存项目清单。查询失败不阻断对话。
 
 ## 模型和协议
 
@@ -75,14 +89,15 @@ node doctor.js --model kimi-k3.2-flash --probe
 
 | 现象 | 建议 |
 | --- | --- |
-| 看不到 Design-Go | 核对宿主版本、插件启用状态及凭据，按应用提示重启。未配置密钥时模型选择器可能为空 |
+| 看不到 Design-Go 或出现 locale/package.json 错误 | 核对宿主版本、插件启用状态及凭据。升级旧预览版后完整退出并重启桌面应用。未配置密钥时模型选择器可能为空 |
 | 401 / 403 | 检查 OpenDesign 密钥是否有效、工作区是否正确、模型权限是否开通 |
 | 402 / 429 | 检查套餐额度、重置时间和并发限制。避免反复试发 |
 | 能查目录但对话失败 | 检查协议和模型权限。先用纯文本新会话，按需运行流式诊断 |
 | 旧会话仍报找不到提供方 | 在该会话重新选择 Design-Go 模型。默认模型仅影响新会话 |
+| 额度为空 | 检查 Vela 是否已登录、工作区与订阅是否匹配。用量数据由已认证的本机宿主提供，非所有者连接不能读取此面板接口 |
 | 调用工具后参数错误 | 记录宿主版本、模型 ID 和脱敏后的错误类型。可参考[并行工具索引兼容性讨论](https://github.com/deepseek-ai/deepseek-harness/discussions/13983) |
 
-卸载前先将默认模型切换到其他可用提供方。桌面版在插件管理中卸载 Design-Go。Web 版运行 `dsh plugin --profile web remove dsh-design-go`。本插件不会主动删除共享凭据。
+卸载前先将默认模型切换到其他可用提供方。桌面版在插件管理中卸载 Design-Go。Web 版运行 `dsh plugin --profile web remove dsh-design-go`。本插件不会主动删除共享凭据。独立安装的 Vela 保留在用户本地应用目录下的 `Design-Go/bin`，如不再使用，可先运行该工具的 `logout` 再移除可执行文件。
 
 ## 开发和维护
 

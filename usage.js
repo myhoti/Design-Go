@@ -6,6 +6,7 @@ export const inject = ['llm']
 
 const route = 'design-go'
 const other = '其他模型'
+const registrations = new WeakMap()
 
 function labelOf(id) {
   // Keep unusual names, paths, key-like values and unbounded custom IDs out of reports.
@@ -31,7 +32,20 @@ function readUsage(usage) {
   return { input, output, cache, total, reported: total > 0 ? 1 : 0 }
 }
 
-function record(rows, label, start, reason, tokens) {
+function daily(state) {
+  const day = new Date().toDateString()
+  if (state.day !== day) {
+    state.day = day
+    state.today = { tokens: 0, requests: 0 }
+  }
+  return state.today
+}
+
+function record(state, label, start, reason, tokens) {
+  const { rows } = state
+  const day = daily(state)
+  day.requests++
+  day.tokens += tokens?.total ?? 0
   if (rows.size >= 32 && !rows.has(label)) label = other
   const row = rows.get(label) ?? counters()
   rows.set(label, row)
@@ -43,9 +57,10 @@ function record(rows, label, start, reason, tokens) {
   if (tokens) {
     for (const field of Object.keys(tokens)) row[field] += tokens[field]
   }
+  try { state.onSettled?.() } catch { /* Billing must never block generation. */ }
 }
 
-async function* observe(source, rows, label, signal) {
+async function* observe(source, state, label, signal) {
   const start = performance.now()
   let tokens
   let done = false
@@ -56,14 +71,14 @@ async function* observe(source, rows, label, signal) {
       try {
         if (!done && chunk.type === 'usage') tokens = readUsage(chunk.usage)
         if (!done && chunk.type === 'finish') {
-          record(rows, label, start, chunk.reason?.kind, tokens)
+          record(state, label, start, chunk.reason?.kind, tokens)
           done = true
         }
       } catch { /* Malformed telemetry must never interrupt a response. */ }
       yield chunk
     }
   } finally {
-    if (!done) record(rows, label, start, signal?.aborted ? 'aborted' : 'error', tokens)
+    if (!done) record(state, label, start, signal?.aborted ? 'aborted' : 'error', tokens)
   }
 }
 
@@ -77,44 +92,59 @@ function line(title, row) {
     + `\n${usage}${missing}，平均耗时 ${Math.round(row.ms / n)} 毫秒`
 }
 
-function summary(rows) {
+function summary({ total, models }) {
   const heading = 'Design-Go 用量 · 本次运行或上次清空以来的全部会话'
-  if (!rows.size) return heading + '\n暂无已结束的调用。请选用 Design-Go 下的模型发送消息后再查看。'
-  const total = counters()
-  const detail = []
-  for (const [label, row] of rows) {
-    for (const field of Object.keys(total)) total[field] += row[field]
-    detail.push(line(label, row))
-  }
+  if (!models.length) return heading + '\n暂无已结束的调用。请选用 Design-Go 下的模型发送消息后再查看。'
+  const detail = models.map(row => line(row.model, row))
   return [heading, line('合计', total), ...detail,
     '按请求统计，含重试和辅助调用。以服务商账单为准。输入 /design-go reset 可清空计数。'].join('\n\n')
 }
 
-function mount(scope) {
-  if (typeof scope.commands?.register !== 'function' || typeof scope.on !== 'function') return
-  let rows = new Map()
+function registerCommand(scope, usage) {
   try {
-    scope.commands.register({
+    scope.commands?.register?.({
       name: 'design-go',
       description: '查看 Design-Go 各模型的用量、调用结果和耗时，附加 reset 清空计数',
       input: { hint: '可选参数 reset 或 清空' },
       recordInput: false,
       handler({ rawInput }) {
         const action = rawInput.trim().toLowerCase()
-        if (!action) return { kind: 'success', text: summary(rows) }
+        if (!action) return { kind: 'success', text: summary(usage.snapshot()) }
         if (action === 'reset' || action === '清空') {
-          // In-flight streams keep their original map, never repopulating the new one.
-          rows = new Map()
+          usage.reset()
           return { kind: 'success', text: '已清空 Design-Go 本次运行的全部会话计数。历史消息和服务商账单不受影响。' }
         }
         return { kind: 'error', text: '输入 /design-go 查看用量，或输入 /design-go reset 清空计数。' }
       },
     })
-  } catch { return } // Leave an existing command with the same name alone.
+  } catch { /* Leave an existing command with the same name alone. */ }
+}
 
-  scope.on('llm/stream', (request, next) => {
+/** Attach once per host plugin context. Snapshots are detached, ms is cumulative. */
+export function attachUsage(ctx, onSettled) {
+  const existing = registrations.get(ctx)
+  if (existing) return existing
+
+  let state = { since: Date.now(), rows: new Map(), onSettled }
+  function snapshot() {
+    const total = counters()
+    const models = []
+    for (const [model, row] of state.rows) {
+      for (const field of Object.keys(total)) total[field] += row[field]
+      models.push({ model, ...row })
+    }
+    return { since: state.since, total, models }
+  }
+  function reset() {
+    // In-flight streams keep their original map, never repopulating the new one.
+    state = { since: Date.now(), rows: new Map(), onSettled }
+    return snapshot()
+  }
+  const usage = Object.freeze({ snapshot, reset, today: () => ({ ...daily(state) }) })
+
+  ctx.on?.('llm/stream', (request, next) => {
     if (request.provider !== route) return next()
-    const current = rows
+    const current = state
     const label = labelOf(request.model)
     const start = performance.now()
     try {
@@ -124,10 +154,13 @@ function mount(scope) {
       throw error
     }
   }, { global: true })
+  registrations.set(ctx, usage)
+  // Commands can be unavailable or load later. They never own the stream listener.
+  if (typeof ctx.inject === 'function') ctx.inject(['commands'], scope => registerCommand(scope, usage))
+  else registerCommand(ctx, usage)
+  return usage
 }
 
 export function apply(ctx) {
-  // Commands are optional in non-interactive profiles. Cordis owns both disposers.
-  if (typeof ctx.inject === 'function') ctx.inject(['commands'], mount)
-  else mount(ctx)
+  attachUsage(ctx)
 }

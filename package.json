@@ -1,18 +1,30 @@
 {
   "name": "dsh-design-go",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Design-Go · 在 DeepSeek Harness 中使用 OpenDesign Router，附连接诊断和本地用量统计",
   "type": "module",
   "private": true,
-  "main": "./usage.js",
+  "main": "./index.js",
   "icon": "./icon.svg",
   "exports": {
-    ".": "./usage.js",
+    ".": "./index.js",
+    "./client": "./client.js",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },
-  "files": ["cordis.patch.yml", "usage.js", "doctor.js", "CHANGELOG.md", "icon.svg", "locale/en.json", "locale/zh.json"],
-  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "files": ["cordis.patch.yml", "index.js", "client.js", "status.js", "usage.js", "quota.js", "doctor.js", "CHANGELOG.md", "icon.svg", "locale/en.json", "locale/zh.json"],
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-api-remotes"
+      ]
+    }
+  },
   "engines": {
     "dsh": ">=0.4.0-rc.1 <0.5.0",
     "node": ">=22"

@@ -21,6 +21,7 @@ async function dsh(...args) {
   for (const key of Object.keys(env)) {
     if (/^(?:all|https?)_proxy$/i.test(key) || /^(?:DEEPSEEK|OPENAI|ANTHROPIC|DESIGN_GO)_/i.test(key)) delete env[key]
   }
+  env.DESIGN_GO_VELA_PATH = join(dir, 'no-billing.exe')
   const windows = process.platform === 'win32'
   // The CLI may be a .cmd wrapper. Only fixed, test-owned arguments reach cmd.
   if (windows && /[&%"<>|^!\r\n]/.test(bin)) throw Error('Unsafe DSH_BIN path')

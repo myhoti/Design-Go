@@ -8,11 +8,11 @@ const patch = read(pkg.dsh.bundle.patch)
 
 test('bundle has self-contained runtime files and no install hooks', () => {
   assert.equal(pkg.name, 'dsh-design-go')
-  assert.equal(pkg.main, './usage.js')
+  assert.equal(pkg.main, './index.js')
   assert.equal(pkg.exports['.'], pkg.main)
   assert.equal(pkg.dependencies, undefined)
   for (const hook of ['preinstall', 'install', 'postinstall', 'prepare']) assert.ok(!pkg.scripts[hook])
-  for (const path of [pkg.icon, pkg.main, pkg.dsh.bundle.patch, pkg.exports['./package.json']]) {
+  for (const path of [pkg.icon, pkg.main, pkg.exports['./client'], pkg.dsh.bundle.patch, pkg.exports['./package.json']]) {
     if (path !== './package.json') assert.ok(pkg.files.includes(path.slice(2)), path)
     assert.ok(read(path).length)
   }

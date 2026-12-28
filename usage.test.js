@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { apply } from './usage.js'
+import { apply, attachUsage } from './usage.js'
 
 const finish = kind => ({ type: 'finish', reason: { kind } })
 const usage = (inputTokens, outputTokens, more) => ({
@@ -10,34 +10,66 @@ const usage = (inputTokens, outputTokens, more) => ({
 function host() {
   let command
   let stream
-  apply({
+  const ctx = {
+    on(event, handler, options) {
+      assert.equal(event, 'llm/stream')
+      assert.equal(options.global, true)
+      assert.equal(stream, undefined)
+      stream = handler
+    },
     inject(names, install) {
       assert.deepEqual(names, ['commands'])
       install({
-        commands: { register(definition) { command = definition } },
-        on(event, handler, options) {
-          assert.equal(event, 'llm/stream')
-          assert.equal(options.global, true)
-          stream = handler
-        },
+        commands: { register(definition) { assert.equal(command, undefined); command = definition } },
       })
     },
-  })
+  }
+  apply(ctx)
+  const meter = attachUsage(ctx)
+  assert.equal(attachUsage(ctx), meter)
   assert.equal(command.name, 'design-go')
   assert.equal(command.recordInput, false)
   const run = (rawInput = '') => command.handler({ rawInput })
   const request = Object.freeze({ provider: 'design-go', model: 'kimi-k2.7-code' })
   const send = (chunks, fields = {}) => Array.fromAsync(stream({ ...request, ...fields }, () => chunks))
-  return { run, stream, send, request }
+  return { run, stream, send, request, meter }
 }
 
-test('optional commands can be absent, deferred or occupied', () => {
+test('missing, deferred and occupied commands do not interrupt collection', async () => {
   assert.doesNotThrow(() => apply({}))
-  let hooks = 0
-  const on = () => { hooks++ }
-  apply({ on, inject() {} })
-  apply({ on, commands: { register() { throw new Error('occupied') } } })
-  assert.equal(hooks, 0)
+  for (const services of [{}, { inject() {} }, { commands: { register() { throw new Error('occupied') } } }]) {
+    let observe
+    const meter = attachUsage({ ...services, on(_name, fn) { observe = fn } })
+    await Array.fromAsync(observe({ provider: 'design-go', model: 'model-1' }, () => [finish('stop')]))
+    assert.equal(meter.snapshot().total.ok, 1)
+  }
+})
+
+test('panel snapshots are detached and share the same counters and reset as the command', async () => {
+  const before = Date.now()
+  const { meter, run, send } = host()
+  await send([usage(4, 3, { cacheReadTokens: 2 }), finish('stop')])
+  await send([finish('error')], { model: 'deepseek-v4.1-flash' })
+  const { since, total, models } = meter.snapshot()
+  assert.ok(since >= before && since <= Date.now())
+  assert.deepEqual(total, {
+    ok: 1, failed: 1, aborted: 0, capped: 0, ms: models[0].ms + models[1].ms,
+    input: 6, output: 3, cache: 2, total: 9, reported: 1,
+  })
+  assert.equal(models[0].model, 'kimi-k2.7-code')
+  assert.equal(models[1].failed, 1)
+  total.ok = 99
+  models[0].total = 99
+  assert.equal(meter.snapshot().total.ok, 1)
+  assert.match(run().text, /共 9 token/)
+  const fresh = meter.reset()
+  assert.ok(fresh.since >= since)
+  assert.deepEqual(fresh.models, [])
+  assert.ok(Object.values(fresh.total).every(n => n === 0))
+  assert.match(run().text, /暂无已结束/)
+  await send([finish('stop')])
+  run(' reset')
+  assert.equal(meter.snapshot().total.ok, 0)
 })
 
 test('other providers pass through by identity and produce no counters', () => {
@@ -118,7 +150,7 @@ test('reset does not revive in-flight requests or affect another host', async ()
 })
 
 test('does not inspect messages, repeat sensitive strings or propagate telemetry errors', async () => {
-  const { stream, request, run, send } = host()
+  const { stream, request, run, send, meter } = host()
   const secret = 'sk-private-value'
   const result = run(' ' + secret)
   assert.equal(result.kind, 'error')
@@ -136,6 +168,7 @@ test('does not inspect messages, repeat sensitive strings or propagate telemetry
   await send([usage(-1, NaN), finish('stop')], { model: 'C:/private/model' })
   assert.match(run().text, /其他模型 · 2 次/)
   assert.doesNotMatch(run().text, /private|NaN|Infinity/)
+  assert.doesNotMatch(JSON.stringify(meter.snapshot()), /private|messages|secret/)
 })
 
 test('simultaneous requests share a bounded set of model names', async () => {
