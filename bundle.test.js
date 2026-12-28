@@ -18,6 +18,14 @@ test('bundle has self-contained runtime files and no install hooks', () => {
   }
 })
 
+test('plugin leaves network routing to the host', () => {
+  assert.ok(!pkg.files.includes('routing.js'))
+  for (const file of pkg.files.filter(path => path.endsWith('.js'))) {
+    assert.doesNotMatch(read(file), /\b(?:setGlobalDispatcher|ProxyAgent|attachRouting)\b/, file)
+  }
+  assert.doesNotMatch(patch, /\b(?:largeProxyPort|largeRequestBytes):/)
+})
+
 test('only language files share the directory scanned by the desktop metadata loader', () => {
   const dir = new URL('./locale/', import.meta.url)
   const names = readdirSync(dir).filter(n => n.endsWith('.json'))

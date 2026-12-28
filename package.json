@@ -1,6 +1,6 @@
 {
   "name": "dsh-design-go",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Design-Go · 检测 OpenDesign 模型回复与工具调用，查看 Go 套餐有效期、剩余额度和本机用量",
   "type": "module",
   "private": true,
@@ -12,7 +12,7 @@
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json"
   },
-  "files": ["cordis.patch.yml", "index.js", "client.js", "health.js", "probe.js", "catalog-stream.js", "status.js", "usage.js", "quota.js", "routing.js", "doctor.js", "CHANGELOG.md", "icon.svg", "locale/en.json", "locale/zh.json"],
+  "files": ["cordis.patch.yml", "index.js", "client.js", "health.js", "probe.js", "catalog-stream.js", "status.js", "usage.js", "quota.js", "doctor.js", "CHANGELOG.md", "icon.svg", "locale/en.json", "locale/zh.json"],
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
