@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
 
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8')
@@ -12,12 +12,22 @@ test('bundle has self-contained runtime files and no install hooks', () => {
   assert.equal(pkg.exports['.'], pkg.main)
   assert.equal(pkg.dependencies, undefined)
   for (const hook of ['preinstall', 'install', 'postinstall', 'prepare']) assert.ok(!pkg.scripts[hook])
-  for (const path of [pkg.icon, pkg.main, pkg.dsh.bundle.patch, ...Object.values(pkg.exports)]) {
+  for (const path of [pkg.icon, pkg.main, pkg.dsh.bundle.patch, pkg.exports['./package.json']]) {
     if (path !== './package.json') assert.ok(pkg.files.includes(path.slice(2)), path)
     assert.ok(read(path).length)
   }
-  for (const language of ['zh', 'en']) {
-    assert.equal(JSON.parse(read(pkg.exports['./locale/' + language + '.json'])).meta.title, 'Design-Go')
+})
+
+test('only language files share the directory scanned by the desktop metadata loader', () => {
+  const dir = new URL('./locale/', import.meta.url)
+  const names = readdirSync(dir).filter(n => n.endsWith('.json'))
+  assert.ok(names.includes('zh.json') && names.includes('en.json'))
+  for (const file of names) {
+    assert.match(file, /^[a-z]{2}(-[A-Za-z]+)?\.json$/)
+    const resource = './locale/' + file
+    assert.equal(import.meta.resolve(pkg.name + resource.slice(1)), new URL(file, dir).href)
+    assert.ok(pkg.files.includes(resource.slice(2)))
+    assert.equal(JSON.parse(read(resource)).meta.title, 'Design-Go')
   }
 })
 

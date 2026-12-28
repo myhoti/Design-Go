@@ -6,7 +6,7 @@ import { once } from 'node:events'
 import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const bin = process.env.DSH_BIN || 'dsh'
 const dir = await mkdtemp(join(tmpdir(), 'design-go-smoke-'))
@@ -74,6 +74,7 @@ try {
   assert.equal(patch.split(official).length, 2)
   await mkdir(join(dir, 'plugin'))
   for (const file of ['package.json', ...manifest.files]) {
+    await mkdir(dirname(join(dir, 'plugin', file)), { recursive: true })
     if (file === 'cordis.patch.yml') {
       await writeFile(join(dir, 'plugin', file), patch.replace(official, base))
     } else {

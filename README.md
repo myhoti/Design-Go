@@ -14,13 +14,13 @@
 4. 输入 `/design-go` 查看用量。要固定新会话使用的模型，在 Harness 内将它设为默认。
 
 ```text
-github:myhoti/Design-Go#v0.1.0
+github:myhoti/Design-Go#v0.1.1
 ```
 
 Web 版可用 CLI 安装，桌面版请使用应用内插件管理器。
 
 ```sh
-dsh plugin --profile web add github:myhoti/Design-Go#v0.1.0
+dsh plugin --profile web add github:myhoti/Design-Go#v0.1.1
 dsh --profile web
 ```
 
